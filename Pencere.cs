@@ -13,6 +13,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -300,6 +301,14 @@ namespace Winlight
         ScrollViewer kaydirici;
         StackPanel satirPaneli;
 
+        // Yapay zekâ: arama çubuğunun sağındaki yıldız; basılınca yazılan metin istem olur, sonuçlar modelden gelir.
+        Border yildiz;
+        System.Windows.Shapes.Path yildizSekli;
+        TranslateTransform iskeletKayma;
+        bool yzModu, yzYukleniyor;
+        volatile int yzNesli;
+        const int IskeletSatir = 4;
+
         List<Sonuc> tumSonuclar = new List<Sonuc>();
         List<Sonuc> liste = new List<Sonuc>();
         readonly List<SatirGorsel> gorseller = new List<SatirGorsel>();
@@ -414,12 +423,13 @@ namespace Winlight
             var bar = new Grid { Height = BarYuksek - 4 };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
             bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
             bar.Children.Add(new TextBlock
             {
                 Text = "\uE721", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 21, Foreground = tema.Soluk,
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 14, 0)
             });
-            var yaziAlani = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 24, 0) };
+            var yaziAlani = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
             Grid.SetColumn(yaziAlani, 1);
             ustKatman = new Canvas { IsHitTestVisible = false, ClipToBounds = true };
             yerTutucu = new TextBlock { Text = "Winlight'ta Ara", FontSize = YaziBoyu, Foreground = tema.Silik };
@@ -442,6 +452,9 @@ namespace Winlight
             yaziAlani.Children.Add(ustKatman);   // arkada: hap yazının altında kalır
             yaziAlani.Children.Add(kutu);
             bar.Children.Add(yaziAlani);
+            yildiz = YildizYap();
+            Grid.SetColumn(yildiz, 2);
+            bar.Children.Add(yildiz);
             yigin.Children.Add(bar);
 
             ayrac = new Border { Height = 1, Background = tema.Ayirac, Margin = new Thickness(22, 0, 22, 0), Visibility = Visibility.Collapsed };
@@ -500,7 +513,8 @@ namespace Winlight
                 kutu.CaretIndex = metin.Length;
             }
             finally { yenidenKuruluyor = false; }
-            if (metin.Trim().Length > 0 && tumSonuclar.Count > 0)
+            if (yzModu && yzYukleniyor) IskeletGoster();
+            else if (metin.Trim().Length > 0 && tumSonuclar.Count > 0)
             {
                 CipleriKur();
                 ListeyiKur();
@@ -508,6 +522,7 @@ namespace Winlight
             }
             else { gorseller.Clear(); liste = new List<Sonuc>(); }
             TamamlamaGuncelle();
+            YildizBoya();
             Boyutla();
             if (odakta || IsActive) { kutu.Focus(); Keyboard.Focus(kutu); }
         }
@@ -583,7 +598,7 @@ namespace Winlight
                 m.Items.Add(new MenuItem { Header = "Yapıştır", Command = ApplicationCommands.Paste, CommandTarget = kutu });
                 m.Items.Add(new Separator());
             }
-            else if (s != null)
+            else if (s != null && s.Tur != Turler.Bilgi)
             {
                 m.Items.Add(Oge("Aç", false, () => Ac(s, false)));
                 if (s.Yol != null && DosyaMi(s))
@@ -703,14 +718,15 @@ namespace Winlight
         // Ayırıcı, çipler, liste ve durum satırını gösterip gizler; cam yüksekliğini içeriğe uydurur.
         void Boyutla()
         {
-            bool acik = kutu.Text.Trim().Length > 0 && liste.Count > 0;
-            bool cip = acik && cipTurleri.Count >= 2;
-            bool durum = acik && !Dizin.Hazir;
+            bool iskelet = yzModu && yzYukleniyor;
+            bool acik = kutu.Text.Trim().Length > 0 && (liste.Count > 0 || iskelet);
+            bool cip = acik && !yzModu && cipTurleri.Count >= 2;
+            bool durum = acik && !yzModu && !Dizin.Hazir;
             ayrac.Visibility = acik ? Visibility.Visible : Visibility.Collapsed;
             ciplar.Visibility = cip ? Visibility.Visible : Visibility.Collapsed;
             kaydirici.Visibility = acik ? Visibility.Visible : Visibility.Collapsed;
             durumYazi.Visibility = durum ? Visibility.Visible : Visibility.Collapsed;
-            double listeYuk = Math.Min(liste.Count, GorunurSatir) * SatirYuksek;
+            double listeYuk = (iskelet ? IskeletSatir : Math.Min(liste.Count, GorunurSatir)) * SatirYuksek;
             kaydirici.Height = listeYuk;
             kaydirici.Margin = new Thickness(10, cip ? 0 : 6, 10, 0);
             double h = acik ? BarYuksek + 1 + (cip ? CipYuksek : 6) + listeYuk + (durum ? DurumYuksek : 0) + AltBosluk : BarYuksek;
@@ -776,7 +792,8 @@ namespace Winlight
             kutu.SelectAll();
             Dizin.Uyandir();
             Uygulamalar.Yenile(false);
-            if (kutu.Text.Trim().Length > 0) AramaBaslat();
+            YildizBoya();
+            if (kutu.Text.Trim().Length > 0 && !yzModu) AramaBaslat();   // yapay zekâ sonuçları açık kalır
         }
 
         public bool EkranDisi;   // deneme: pencere ekranın dışında açılır (kullanıcı görmez), yalnızca içerik çizilip kaydedilir
@@ -809,6 +826,8 @@ namespace Winlight
         void YaziDegisti()
         {
             if (yenidenKuruluyor) return;   // tema değişirken yazı geri konuyor: arama yeniden başlamasın
+            if (yzModu) YzKapat();          // istem değişti: normal aramaya dön
+            YildizBoya();
             if (kutu.Text.Trim().Length == 0)
             {
                 aramaNesli++;
@@ -842,7 +861,7 @@ namespace Winlight
                 if (l == null) return;
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    if (nesil != aramaNesli) return;
+                    if (nesil != aramaNesli || yzModu) return;
                     SonuclariGoster(l);
                 }));
             });
@@ -863,7 +882,7 @@ namespace Winlight
 
         static bool DosyaMi(Sonuc s)
         {
-            return s.Tur != Turler.Uygulama && s.Tur != Turler.Ayar && s.Tur != Turler.Hesap && s.Tur != Turler.Web;
+            return s.Tur != Turler.Uygulama && s.Tur != Turler.Ayar && s.Tur != Turler.Hesap && s.Tur != Turler.Web && s.Tur != Turler.Bilgi;
         }
 
         static string CipAdi(byte g)
@@ -979,7 +998,8 @@ namespace Winlight
 
         void ListeyiKur()
         {
-            liste = Duzle(tumSonuclar, filtre);
+            IskeletDurdur();
+            liste = yzModu ? new List<Sonuc>(tumSonuclar) : Duzle(tumSonuclar, filtre);   // yapay zekânın sırası korunur
             AyirtEdiciHazirla();
             kisayollar = Kullanim.Kisayollar();
             listeNesli++;
@@ -1040,7 +1060,7 @@ namespace Winlight
             izgara.Children.Add(sag);
 
             g.Kutu = new Border { Height = SatirYuksek, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = izgara, Tag = index };
-            if (s.Yol != null) g.Kutu.ToolTip = s.Yol;
+            if (s.Yol != null) g.Kutu.ToolTip = s.Arguman == null ? s.Yol : s.Yol + " " + s.Arguman;
             g.Kutu.MouseLeftButtonDown += SatirTiklandi;
             g.Kutu.MouseEnter += (o, e) => { if ((int)((Border)o).Tag != secili) ((Border)o).Background = tema.Ustunde; };
             g.Kutu.MouseLeave += (o, e) => { if ((int)((Border)o).Tag != secili) ((Border)o).Background = Brushes.Transparent; };
@@ -1055,6 +1075,7 @@ namespace Winlight
 
         string AltMetin(Sonuc s)
         {
+            if (s.Yer != null) return s.Yer;   // yapay zekânın söylediği yer: "Ayarlar › Kişiselleştirme › Arka plan"
             switch (s.Tur)
             {
                 case Turler.Uygulama: return "Uygulama";
@@ -1159,7 +1180,7 @@ namespace Winlight
             for (int i = 0; i < liste.Count; i++)
             {
                 Sonuc s = liste[i];
-                if (gorseller[i].Rozetli || s.Yol == null || !DosyaMi(s)) continue;
+                if (gorseller[i].Rozetli || s.Yol == null || s.Yer != null || !DosyaMi(s)) continue;
                 hedef.Add(gorseller[i]);
                 yol.Add(s.Yol);
                 dizin.Add(s.Dizin);
@@ -1272,6 +1293,7 @@ namespace Winlight
         void IkonYukle(Image img, Sonuc s, int boyut)
         {
             if (s.Tur == Turler.Ayar && Komutlar.Mi(s.Kimlik)) { img.Source = KomutIkonu(Komutlar.Tema(s.Kimlik), boyut); return; }
+            if (s.Tur == Turler.Bilgi) { img.Source = YzIkonu(boyut); return; }
             string anahtar, ayristirma;
             try { IkonBilgisi(s, boyut, out anahtar, out ayristirma); }
             catch { return; }
@@ -1327,7 +1349,7 @@ namespace Winlight
             yerTutucu.Visibility = t.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
             tamamlamaEki = null;
             bool goster = false;
-            if (t.Trim().Length > 0 && enIyi != null && kutu.SelectionLength == 0 && kutu.CaretIndex == t.Length && enIyi.Tur != Turler.Web)
+            if (!yzModu && t.Trim().Length > 0 && enIyi != null && kutu.SelectionLength == 0 && kutu.CaretIndex == t.Length && enIyi.Tur != Turler.Web)
             {
                 string ad = enIyi.Tur == Turler.Hesap ? null : enIyi.Ad;
                 if (ad != null && ad.Length > t.Length && Katla.Metin(ad).StartsWith(Katla.Metin(t), StringComparison.Ordinal))
@@ -1369,6 +1391,221 @@ namespace Winlight
             kutu.CaretIndex = kutu.Text.Length;
         }
 
+        // ---------- Yapay zekâ: yıldız düğmesi, iskelet yükleme, sonuçlar ----------
+
+        // 24'lük kutuda büyük ve küçük dört köşeli parıltı (yapay zekâ yıldızı).
+        const string YildizVerisi =
+            "M11,4 C11.6,9.2 14.8,12.4 20,13 C14.8,13.6 11.6,16.8 11,22 C10.4,16.8 7.2,13.6 2,13 C7.2,12.4 10.4,9.2 11,4 Z " +
+            "M19.5,1.5 C19.7,3.3 20.7,4.3 22.5,4.5 C20.7,4.7 19.7,5.7 19.5,7.5 C19.3,5.7 18.3,4.7 16.5,4.5 C18.3,4.3 19.3,3.3 19.5,1.5 Z";
+
+        static readonly Brush yzFircasi = YzFircasiYap();
+
+        static Brush YzFircasiYap()
+        {
+            var b = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+            b.GradientStops.Add(new GradientStop(Color.FromRgb(0x4C, 0x8D, 0xF6), 0));
+            b.GradientStops.Add(new GradientStop(Color.FromRgb(0x9B, 0x72, 0xCB), 0.55));
+            b.GradientStops.Add(new GradientStop(Color.FromRgb(0xE8, 0x61, 0x8C), 1));
+            b.Freeze();
+            return b;
+        }
+
+        Border YildizYap()
+        {
+            yildizSekli = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(YildizVerisi), Stretch = Stretch.Uniform, Width = 21, Height = 21, Fill = tema.Soluk,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = new ScaleTransform(1, 1)
+            };
+            var b = new Border
+            {
+                Width = 38, Height = 38, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = yildizSekli,
+                Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed, ToolTip = "Yapay zekâyla ara  (Shift+Enter)"
+            };
+            b.MouseEnter += (s, e) => { Yapay.Isit(); YildizBoya(); };
+            b.MouseLeave += (s, e) => YildizBoya();
+            b.MouseLeftButtonDown += (s, e) => { e.Handled = true; YzBaslat(); kutu.Focus(); };
+            return b;
+        }
+
+        // Yazı varken görünür; yapay zekâ açıkken ya da fare üstündeyken renkli, yüklenirken nabız gibi atar.
+        void YildizBoya()
+        {
+            if (yildiz == null) return;
+            yildiz.Visibility = kutu.Text.Trim().Length > 0 && Yapay.Hazir ? Visibility.Visible : Visibility.Collapsed;
+            bool ustunde = yildiz.IsMouseOver;
+            yildizSekli.Fill = yzModu || ustunde ? yzFircasi : tema.Soluk;
+            yildiz.Background = ustunde ? tema.Ustunde : Brushes.Transparent;
+            var st = (ScaleTransform)yildizSekli.RenderTransform;
+            if (yzModu && yzYukleniyor)
+            {
+                if (!st.HasAnimatedProperties)
+                {
+                    var a = new DoubleAnimation(1, 0.76, TimeSpan.FromMilliseconds(520))
+                    {
+                        AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                    };
+                    st.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+                    st.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+                }
+            }
+            else if (st.HasAnimatedProperties)
+            {
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            }
+        }
+
+        // Yazılanı istem olarak gönderir; cevap gelene kadar iskelet satırlar gösterilir.
+        void YzBaslat()
+        {
+            string istem = kutu.Text.Trim();
+            if (istem.Length == 0 || !Yapay.Hazir) return;
+            int nesil = ++yzNesli;
+            aramaNesli++;   // yoldaki normal arama sonucu bu listenin üstüne yazmasın
+            yzModu = true;
+            yzYukleniyor = true;
+            filtre = FiltreYok;
+            cipTurleri.Clear();
+            ciplar.Children.Clear();
+            IskeletGoster();
+            YildizBoya();
+            Task.Factory.StartNew(() =>
+            {
+                List<Sonuc> l = null;
+                string hata = null;
+                try { l = Yapay.Ara(istem, () => nesil != yzNesli); }
+                catch (YzHatasi e) { hata = e.Message; }
+                catch (Exception e) { hata = "Beklenmeyen bir hata oldu"; Gunluk.Yaz("yapay zekâ: " + e); }
+                if (nesil != yzNesli || (l == null && hata == null)) return;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (nesil != yzNesli || !yzModu) return;
+                    yzYukleniyor = false;
+                    YzSonuclariGoster(l, hata, istem);
+                }));
+            });
+        }
+
+        void YzKapat()
+        {
+            yzModu = false;
+            yzYukleniyor = false;
+            yzNesli++;
+            IskeletDurdur();
+            YildizBoya();
+        }
+
+        static Sonuc Bilgi(string baslik, string alt)
+        {
+            return new Sonuc { Tur = Turler.Bilgi, Ad = baslik, Yer = alt };
+        }
+
+        void YzSonuclariGoster(List<Sonuc> l, string hata, string istem)
+        {
+            List<Sonuc> r = hata != null ? new List<Sonuc> { Bilgi("Yapay zekâya ulaşılamadı", hata) } : (l ?? new List<Sonuc>());
+            if (r.Count == 0) r.Add(Bilgi("Uygun bir sonuç bulunamadı", "Başka sözcüklerle sormayı deneyin"));
+            r.Add(Arama.WebAramasi(istem));
+            tumSonuclar = r;
+            ListeyiKur();
+            YildizBoya();
+        }
+
+        // Yüklenirken: simge ve iki yazı çubuğu biçiminde satırlar, üstlerinden soldan sağa bir parıltı geçer.
+        void IskeletGoster()
+        {
+            IskeletDurdur();
+            listeNesli++;
+            liste = new List<Sonuc>();
+            gorseller.Clear();
+            satirPaneli.Children.Clear();
+            secili = -1;
+            enIyi = null;
+            Color taban = tema.Koyu ? Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x13, 0, 0, 0);
+            Color parlak = tema.Koyu ? Color.FromArgb(0x3C, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x06, 0, 0, 0);
+            var f = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(220, 0) };
+            f.GradientStops.Add(new GradientStop(taban, 0));
+            f.GradientStops.Add(new GradientStop(parlak, 0.5));
+            f.GradientStops.Add(new GradientStop(taban, 1));
+            iskeletKayma = new TranslateTransform(-240, 0);
+            f.Transform = iskeletKayma;
+            double[] oran = { 0.56, 0.4, 0.66, 0.47 };
+            for (int i = 0; i < IskeletSatir; i++) satirPaneli.Children.Add(IskeletSatiri(f, oran[i % oran.Length]));
+            iskeletKayma.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(-240, 620, TimeSpan.FromMilliseconds(1500)) { RepeatBehavior = RepeatBehavior.Forever });
+            kaydirici.ScrollToTop();
+            TamamlamaGuncelle();
+            Boyutla();
+        }
+
+        UIElement IskeletSatiri(Brush f, double oran)
+        {
+            const double tam = 520;
+            var izgara = new Grid { Height = SatirYuksek };
+            izgara.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
+            izgara.ColumnDefinitions.Add(new ColumnDefinition());
+            izgara.Children.Add(new Border
+            {
+                Width = IkonBoyu - 2, Height = IkonBoyu - 2, CornerRadius = new CornerRadius(8), Background = f, Margin = new Thickness(4, 0, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            });
+            var yazilar = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 1) };
+            yazilar.Children.Add(new Border { Height = 12, Width = tam * oran, CornerRadius = new CornerRadius(6), Background = f, HorizontalAlignment = HorizontalAlignment.Left });
+            yazilar.Children.Add(new Border
+            {
+                Height = 9, Width = tam * oran * 0.6, CornerRadius = new CornerRadius(4.5), Background = f,
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 7, 0, 0)
+            });
+            Grid.SetColumn(yazilar, 1);
+            izgara.Children.Add(yazilar);
+            return izgara;
+        }
+
+        void IskeletDurdur()
+        {
+            if (iskeletKayma == null) return;
+            iskeletKayma.BeginAnimation(TranslateTransform.XProperty, null);
+            iskeletKayma = null;
+        }
+
+        // Bilgi satırlarının simgesi: renkli yuvarlak kare üstünde beyaz yıldız.
+        static ImageSource YzIkonu(int boyut)
+        {
+            string anahtar = "yz" + boyut;
+            ImageSource hazir;
+            if (komutIkonlari.TryGetValue(anahtar, out hazir)) return hazir;
+            var g = new DrawingGroup();
+            using (DrawingContext d = g.Open())
+            {
+                d.DrawRoundedRectangle(yzFircasi, null, new Rect(0, 0, boyut, boyut), boyut * 0.24, boyut * 0.24);
+                double o = boyut * 0.6 / 24;
+                d.PushTransform(new TranslateTransform(boyut / 2.0 - 12.25 * o, boyut / 2.0 - 11.75 * o));
+                d.PushTransform(new ScaleTransform(o, o));
+                d.DrawGeometry(Brushes.White, null, Geometry.Parse(YildizVerisi));
+                d.Pop();
+                d.Pop();
+            }
+            g.Freeze();
+            var img = new DrawingImage(g);
+            img.Freeze();
+            komutIkonlari[anahtar] = img;
+            return img;
+        }
+
+        // Denemeler (--yz / --iskelet): ekranda bir şey belirmeden.
+        public void YzTesti() { YzBaslat(); }
+        public bool YzBekliyor { get { return yzModu && yzYukleniyor; } }
+        public void IskeletOnizle()
+        {
+            yzModu = true;
+            yzYukleniyor = true;
+            aramaNesli++;
+            IskeletGoster();
+            YildizBoya();
+        }
+
         // ---------- Klavye ve açma ----------
 
         void TusBasildi(object sender, KeyEventArgs e)
@@ -1384,7 +1621,8 @@ namespace Winlight
             switch (k)
             {
                 case Key.Escape:
-                    if (filtre != FiltreYok) { filtre = FiltreYok; CipBoya(); ListeyiKur(); }
+                    if (yzModu) { YzKapat(); AramaBaslat(); }   // yapay zekâdan çık, yazılanın normal sonuçlarına dön
+                    else if (filtre != FiltreYok) { filtre = FiltreYok; CipBoya(); ListeyiKur(); }
                     else if (kutu.Text.Length > 0) kutu.Clear();
                     else Gizle();
                     e.Handled = true;
@@ -1393,7 +1631,11 @@ namespace Winlight
                 case Key.Up: SecimTasi(-1); e.Handled = true; break;
                 case Key.PageDown: SecimTasi(GorunurSatir); e.Handled = true; break;
                 case Key.PageUp: SecimTasi(-GorunurSatir); e.Handled = true; break;
-                case Key.Enter: Ac(SeciliSonuc(), ctrl); e.Handled = true; break;
+                case Key.Enter:
+                    if (shift && !ctrl) YzBaslat();   // Shift+Enter: yıldızla aynı
+                    else Ac(SeciliSonuc(), ctrl);
+                    e.Handled = true;
+                    break;
                 case Key.Tab: TamamlamayiKabulEt(); e.Handled = true; break;
                 case Key.Right:
                     if (tamamlamaEki != null && kutu.SelectionLength == 0 && kutu.CaretIndex == kutu.Text.Length) { TamamlamayiKabulEt(); e.Handled = true; }
@@ -1416,7 +1658,7 @@ namespace Winlight
 
         void Ac(Sonuc s, bool klasorde)
         {
-            if (s == null) return;
+            if (s == null || s.Tur == Turler.Bilgi) return;
             try
             {
                 switch (s.Tur)
@@ -1441,7 +1683,7 @@ namespace Winlight
                     default:
                         if (klasorde) Process.Start("explorer.exe", "/select,\"" + s.Yol + "\"");
                         else if (s.Dizin) Process.Start("explorer.exe", "\"" + s.Yol + "\"");
-                        else Baslat(s.Yol, UstKlasor(s.Yol));
+                        else Baslat(s.Yol, UstKlasor(s.Yol), s.Arguman);
                         break;
                 }
                 Kullanim.Ac(s, kutu.Text);
@@ -1456,9 +1698,10 @@ namespace Winlight
             if (secim != null) TemaSecSonra(secim);
         }
 
-        static void Baslat(string hedef, string klasor)
+        static void Baslat(string hedef, string klasor, string arguman = null)
         {
             var psi = new ProcessStartInfo(hedef) { UseShellExecute = true };
+            if (!string.IsNullOrEmpty(arguman)) psi.Arguments = arguman;
             if (!string.IsNullOrEmpty(klasor)) psi.WorkingDirectory = klasor + (klasor.EndsWith(":") ? "\\" : "");
             Process.Start(psi);
         }

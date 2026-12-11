@@ -13,7 +13,9 @@ Write-Host 'Derleniyor...'
 & $csc /nologo /target:exe /optimize+ /codepage:65001 "/out:$derleme\WinlightServis.exe" "$kaynak\Servis.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Hizmet derlenemedi' }
 $wpf = @("/r:$fw\WPF\PresentationCore.dll", "/r:$fw\WPF\PresentationFramework.dll", "/r:$fw\WPF\WindowsBase.dll", "/r:$fw\System.Xaml.dll")
-$dosyalar = 'Yerel.cs', 'Dizin.cs', 'Kaynak.cs', 'Arama.cs', 'Ikon.cs', 'Pencere.cs', 'Kisayol.cs', 'Program.cs' | ForEach-Object { Join-Path $kaynak $_ }
+# Gemini anahtarı: Anahtar.cs (kişisel, git'e girmez) yoksa boş örnek derlenir; yapay zekâ yıldızı o zaman görünmez.
+$anahtarDosyasi = if (Test-Path (Join-Path $kaynak 'Anahtar.cs')) { 'Anahtar.cs' } else { 'Anahtar.ornek.cs' }
+$dosyalar = 'Yerel.cs', 'Dizin.cs', 'Kaynak.cs', 'Arama.cs', 'Yapay.cs', $anahtarDosyasi, 'Ikon.cs', 'Pencere.cs', 'Kisayol.cs', 'Program.cs' | ForEach-Object { Join-Path $kaynak $_ }
 & $csc /nologo /target:winexe /unsafe /optimize+ /codepage:65001 "/out:$derleme\Winlight.exe" $wpf $dosyalar
 if ($LASTEXITCODE -ne 0) { throw 'Uygulama derlenemedi' }
 

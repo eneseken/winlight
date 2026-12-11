@@ -13,6 +13,7 @@ namespace Winlight
     {
         public byte Tur;
         public string Ad, Yol, Kimlik, Deger, Anahtar;
+        public string Yer, Arguman;   // yapay zekâ: adın altında gösterilecek yer ("Ayarlar › …") ve aracın bağımsız değişkeni
         public bool Dizin;
         public float Puan;
     }
@@ -323,14 +324,19 @@ namespace Winlight
             Izleyici.Uygula(q, l);
             Kullanim.Uygula(q, l);
             l.Sort((a, b) => b.Puan.CompareTo(a.Puan));
-            l.Add(new Sonuc
+            l.Add(WebAramasi(temiz));
+            return l;
+        }
+
+        public static Sonuc WebAramasi(string temiz)
+        {
+            return new Sonuc
             {
                 Tur = Turler.Web,
                 Ad = "“" + temiz + "” için web'de ara",
                 Kimlik = "https://www.google.com/search?q=" + Uri.EscapeDataString(temiz),
                 Puan = -100000
-            });
-            return l;
+            };
         }
 
         // Yazılan şey var olan bir yol ise en üste koy.

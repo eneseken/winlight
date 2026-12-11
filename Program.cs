@@ -1,10 +1,11 @@
 // Winlight: Win+Space ile açılan, Spotlight tarzı, Everything mantığıyla çalışan dosya/uygulama araması.
 //   Winlight.exe                  normal çalışma (tek kopya; ikinci açılış pencereyi gösterir)
 //   --kapat                       çalışan kopyayı kapatır
-//   --sorgu=a|b --cikti=dosya     motor testi: dizini kurar, sorguları arar, sonuçları yazar
+//   --sorgu=a|b --cikti=dosya     motor testi: dizini kurar, sorguları arar, sonuçları yazar (--yz: sorgular yapay zekâya istem olur)
 //   --durum --cikti=dosya         dizin durumu
-//   --ekran=dosya.png [--sorgu=x] [--gizli] [--tema=acik|koyu]
-//                                 pencereyi etkinleştirmeden gösterip görüntüsünü alır (--gizli: ekran dışında, kullanıcı görmez)
+//   --ekran=dosya.png [--sorgu=x] [--gizli] [--tema=acik|koyu] [--yz | --iskelet]
+//                                 pencereyi etkinleştirmeden gösterip görüntüsünü alır (--gizli: ekran dışında, kullanıcı görmez;
+//                                 --yz: yapay zekâ sonuçlarını bekler; --iskelet: yükleniyor görünümü)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -212,11 +213,13 @@ namespace Winlight
             }
             sb.AppendLine("uygulama: " + Uygulamalar.Liste.Length + ", toplam kayıt: " + toplam + ", işlem belleği: " + (Process.GetCurrentProcess().WorkingSet64 >> 20) + " MB");
             string sorgular;
+            bool yz = a.ContainsKey("yz");
             if (a.TryGetValue("sorgu", out sorgular))
             {
                 foreach (string q in sorgular.Split('|'))
                 {
                     if (q.Trim().Length == 0) continue;
+                    if (yz) { YzMotorTesti(q, sb); continue; }
                     Arama.Ara(q, () => false);   // ısınma
                     var s2 = Stopwatch.StartNew();
                     List<Sonuc> l = Arama.Ara(q, () => false);
@@ -232,6 +235,27 @@ namespace Winlight
             }
             File.WriteAllText(cikti, sb.ToString(), new UTF8Encoding(true));
             return 0;
+        }
+
+        // Yapay zekâ: modelin döndürdüğü öğeler ve bunların bu bilgisayardaki karşılıkları.
+        static void YzMotorTesti(string q, StringBuilder sb)
+        {
+            sb.AppendLine();
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                List<YzOge> ogeler = Yapay.Sor(q);
+                long agMs = sw.ElapsedMilliseconds;
+                List<Sonuc> l = Yapay.Coz(ogeler, () => false);
+                sb.AppendLine("== " + q + "  (model " + agMs + " ms, toplam " + sw.ElapsedMilliseconds + " ms)");
+                foreach (YzOge o in ogeler)
+                    sb.AppendLine("   öğe  [" + o.Tur + "] " + o.Ad + "  |  " + o.Yer + "  |  " + o.Hedef + "  " +
+                        string.Join(",", o.Aramalar ?? new string[0]) + "  " + string.Join(",", o.Uzantilar ?? new string[0]));
+                foreach (Sonuc s in l)
+                    sb.AppendLine("   →  " + Turler.Tekil(s.Dizin ? Turler.Klasor : s.Tur) + "  " + s.Ad + "  |  " + (s.Yer ?? "(gerçek konum)") +
+                        "  |  " + (s.Yol ?? s.Kimlik) + (s.Arguman != null ? " " + s.Arguman : ""));
+            }
+            catch (Exception e) { sb.AppendLine("== " + q + "  HATA: " + e.Message); }
         }
 
         // Pencereyi etkinleştirmeden (odak çalmadan) kısa süre gösterip görüntüsünü alır: buzlu cam etkisini denetlemek için.
@@ -262,15 +286,19 @@ namespace Winlight
             Window zemin = null;
             var zaman = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
             int adim = 0;
+            bool yz = a.ContainsKey("yz"), iskelet = a.ContainsKey("iskelet");
             zaman.Tick += (o, e) =>
             {
                 adim++;
                 if (adim == 1 && zeminli) { Rect r = p.Konum(); zemin = ZeminYap(r); zemin.Show(); }
                 else if (adim == 2) p.TestGoster(sorgu);
+                else if (adim == 3 && yz) p.YzTesti();
+                else if (adim == 3 && iskelet) p.IskeletOnizle();
                 else if (adim == 5 && asagi > 0) p.SecimiTasi(asagi);
                 else if (adim == 6 && !string.IsNullOrEmpty(gecis)) p.TemaSec(gecis);
-                else if (adim == 8)
+                else if (adim >= 8)
                 {
+                    if (yz && p.YzBekliyor && adim < 80) return;   // yapay zekâ yanıtını bekle (en çok ~30 sn)
                     try
                     {
                         Int32Rect r = p.EkranAlani();

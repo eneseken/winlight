@@ -2,3 +2,6 @@
 build/
 *.exe
 *.pdb
+
+# Kişisel Gemini API anahtarı (örneği: Anahtar.ornek.cs)
+Anahtar.cs

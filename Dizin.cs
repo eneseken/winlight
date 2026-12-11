@@ -55,7 +55,7 @@ namespace Winlight
     {
         public const byte Diger = 0, Klasor = 1, Belge = 2, Pdf = 3, Tablo = 4, Sunum = 5, Resim = 6, Film = 7, Muzik = 8,
             Gelistirici = 9, Arsiv = 10, Program = 11, Cop = 12;
-        public const byte Uygulama = 20, Ayar = 21, Hesap = 22, Web = 23, Konum = 24;
+        public const byte Uygulama = 20, Ayar = 21, Hesap = 22, Web = 23, Konum = 24, Bilgi = 25;   // Bilgi: yapay zekâ durum satırı
 
         static readonly Dictionary<ulong, byte> uzantilar = new Dictionary<ulong, byte>();
 
